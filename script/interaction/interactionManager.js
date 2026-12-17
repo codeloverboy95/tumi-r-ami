@@ -1,13 +1,16 @@
 const REQUEST_TIMEOUT = 10;
-const PRACTICE_REPLY_DELAY = 1.5;
 
 // States: idle -> asking | asked -> align -> play -> idle
+// The player who asks is the "asker". The other player decides, then sends the
+// layout ("go") so both screens place the two characters exactly the same way.
 export class InteractionManager {
-  constructor(me, partner, ui) {
-    Object.assign(this, { me, partner, ui });
-    this.partnerAllowsAll = false; // partner's permission for me
-    this.iAllowAll = false;        // my permission for partner
+  constructor(me, partner, ui, bond, permission, net) {
+    Object.assign(this, { me, partner, ui, bond, permission, net });
     this.reset('');
+  }
+
+  get busy() {
+    return this.state === 'align' || this.state === 'play';
   }
 
   reset(message) {
@@ -20,57 +23,112 @@ export class InteractionManager {
     this.ui.setStatus(message);
   }
 
+  // Stop here and tell the partner to stop too
+  abort(message) {
+    if (this.state !== 'idle') this.net.send({ t: 'stop' });
+    this.reset(message);
+  }
+
   distance() {
+    if (!this.net.connected) return Infinity;
     return this.me.root.position.distanceTo(this.partner.root.position);
   }
 
-  // I ask the partner (practice partner says yes after a moment)
+  // I ask the partner
   request(action) {
     if (this.state !== 'idle' || this.distance() > action.range) return;
     this.action = action;
-    if (this.partnerAllowsAll) return this.start(this.me, this.partner);
     this.state = 'asking';
-    this.ui.setStatus(`Asking for: ${action.label}…`);
+    this.time = 0;
+    this.net.send({ t: 'ask', id: action.id });
+    this.ui.setStatus(`Asking: ${action.icon} ${action.label}…`);
   }
 
-  // Partner asks me
+  // The partner asks me
   receive(action) {
-    if (this.state !== 'idle') return;
-    if (this.distance() > action.range) return this.ui.setStatus('Move closer first');
+    // Both asked at the same moment: the host's request wins
+    if (this.state === 'asking' && !this.net.isHost) this.reset('');
+    if (this.state !== 'idle') return this.net.send({ t: 'no', busy: true });
+    if (this.distance() > action.range) return this.net.send({ t: 'no', far: true });
+
     this.action = action;
-    if (this.iAllowAll) return this.start(this.partner, this.me);
+    if (this.permission.auto) return this.accept();
     this.state = 'asked';
-    this.ui.showPopup(true, `Partner wants: ${action.label}`);
+    this.time = 0;
+    this.ui.showPopup(true, `Partner wants: ${action.icon} ${action.label}`);
   }
 
   answer(accepted) {
     if (this.state !== 'asked') return;
-    if (accepted) this.start(this.partner, this.me);
-    else this.reset('Declined');
+    if (accepted) {
+      this.accept();
+    } else {
+      this.net.send({ t: 'no' });
+      this.reset('Declined');
+    }
   }
 
-  // Turn both to face each other at the right distance
-  start(from, to) {
-    const a = from.root.position;
-    const b = to.root.position;
+  // I am the one answering: work out the layout, tell the asker, start
+  accept() {
+    const layout = this.layout(this.partner, this.me);
+    this.net.send({ t: 'go', id: this.action.id, layout });
+    this.begin(this.partner, this.me, layout);
+  }
+
+  // Where each player stands and which way they face (a = asker, b = the other)
+  layout(asker, receiver) {
+    const a = asker.root.position;
+    const b = receiver.root.position;
     const axis = b.clone().sub(a);
     if (axis.lengthSq() < 0.001) axis.set(1, 0, 0);
     axis.normalize();
     const middle = a.clone().add(b).multiplyScalar(0.5);
     const half = axis.clone().multiplyScalar(this.action.gap / 2);
     const angle = Math.atan2(axis.x, axis.z);
+    const first = middle.clone().sub(half);
+    const second = middle.clone().add(half);
+    return {
+      a: { x: first.x, z: first.z, r: angle },
+      b: { x: second.x, z: second.z, r: angle + Math.PI },
+    };
+  }
+
+  begin(asker, receiver, layout) {
     this.roles = [
-      { player: from, position: middle.clone().sub(half), angle, side: 'a' },
-      { player: to, position: middle.clone().add(half), angle: angle + Math.PI, side: 'b' },
+      { player: asker, target: layout.a, side: 'a' },
+      { player: receiver, target: layout.b, side: 'b' },
     ];
     this.state = 'align';
     this.time = 0;
     this.ui.showPopup(false);
-    this.ui.setStatus(`${this.action.label}! Move to stop.`);
+    this.ui.setStatus(`${this.action.icon} ${this.action.label} · move to stop`);
   }
 
+  // Messages from the partner
+  refused(message) {
+    if (this.state !== 'asking') return;
+    this.reset(message.far ? 'Too far' : message.busy ? 'Partner is busy' : 'Declined');
+  }
+
+  go(message) {
+    if (this.state === 'asking' && this.action.id === message.id) {
+      this.begin(this.me, this.partner, message.layout);
+    }
+  }
+
+  stopped() {
+    if (this.state !== 'idle') this.reset(this.busy ? 'Partner stopped' : '');
+  }
+
+  // I moved while a gesture was playing
   cancel() {
-    if (this.state === 'align' || this.state === 'play') this.reset('Stopped');
+    if (this.busy) this.abort('Stopped');
+  }
+
+  // Finished normally: the bond grows (level-up message comes from the bond HUD)
+  finish() {
+    this.bond.add(this.action.bond);
+    this.reset('');
   }
 
   update(dt) {
@@ -78,22 +136,24 @@ export class InteractionManager {
     this.time += dt;
 
     if (this.state === 'asking' || this.state === 'asked') {
-      if (this.distance() > this.action.range) this.reset('Too far, request cancelled');
-      else if (this.time > REQUEST_TIMEOUT) this.reset('No answer');
-      else if (this.state === 'asking' && this.time > PRACTICE_REPLY_DELAY) this.start(this.me, this.partner);
+      if (this.distance() > this.action.range) this.abort('Too far, request cancelled');
+      else if (this.time > REQUEST_TIMEOUT) this.abort('No answer');
       return;
     }
 
     if (this.state === 'align') {
-      for (const { player, position, angle } of this.roles) {
-        player.root.position.lerp(position, Math.min(1, 8 * dt));
-        player.root.rotation.y = angle;
+      const k = Math.min(1, 8 * dt);
+      for (const { player, target } of this.roles) {
+        const p = player.root.position;
+        p.x += (target.x - p.x) * k;
+        p.z += (target.z - p.z) * k;
+        player.root.rotation.y = target.r;
       }
       if (this.time > 0.5) { this.state = 'play'; this.time = 0; }
       return;
     }
 
     for (const { player, side } of this.roles) player.setPose(this.action.pose, side, this.time);
-    if (this.time > this.action.duration) this.reset('');
+    if (this.time > this.action.duration) this.finish();
   }
 }

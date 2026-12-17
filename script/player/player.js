@@ -9,8 +9,9 @@ export class Player {
     this.body = new THREE.Group();
     this.root.add(this.body);
     this.walkTime = 0;
+    this.tint = softMaterial(color); // body and arms share it, so one call recolors the character
 
-    addMesh(this.body, new THREE.CapsuleGeometry(0.35, 0.4, 4, 12), softMaterial(color), 0, 0.6, 0);
+    addMesh(this.body, new THREE.CapsuleGeometry(0.35, 0.4, 4, 12), this.tint, 0, 0.6, 0);
     addMesh(this.body, new THREE.SphereGeometry(0.45, 16, 12), softMaterial('#ffe3cf'), 0, 1.45, 0);
     const eye = new THREE.SphereGeometry(0.06, 8, 8);
     const eyeMaterial = new THREE.MeshBasicMaterial({ color: '#3b2f4a' });
@@ -23,7 +24,7 @@ export class Player {
       const pivot = new THREE.Group();
       pivot.position.set(side, 1.0, 0);
       this.body.add(pivot);
-      addMesh(pivot, arm, softMaterial(color), 0, -0.3, 0);
+      addMesh(pivot, arm, this.tint, 0, -0.3, 0);
       return pivot;
     });
 
@@ -32,6 +33,10 @@ export class Player {
 
     this.root.position.x = x;
     scene.add(this.root);
+  }
+
+  setColor(color) {
+    this.tint.color.set(color);
   }
 
   // Placeholder poses. Blender clips will replace these.
@@ -49,13 +54,21 @@ export class Player {
     }
   }
 
-  // direction: world-space Vector3, zero when standing still
-  update(direction, dt) {
-    if (direction.lengthSq() === 0) {
+  // Walk bounce, shared by my own movement and the partner's smoothed movement
+  bounce(moving, dt) {
+    if (!moving) {
       this.walkTime = 0;
       this.body.position.y = 0;
       return;
     }
+    this.walkTime += dt;
+    this.body.position.y = Math.abs(Math.sin(this.walkTime * 10)) * 0.12;
+  }
+
+  // My own movement. direction: world-space Vector3, zero when standing still
+  update(direction, dt) {
+    if (direction.lengthSq() === 0) return this.bounce(false, dt);
+
     const position = this.root.position;
     position.addScaledVector(direction, SETTINGS.moveSpeed * dt);
     if (position.length() > SETTINGS.islandRadius) position.setLength(SETTINGS.islandRadius);
@@ -63,8 +76,27 @@ export class Player {
     const diff = Math.atan2(direction.x, direction.z) - this.root.rotation.y;
     const shortest = Math.atan2(Math.sin(diff), Math.cos(diff));
     this.root.rotation.y += shortest * Math.min(1, SETTINGS.turnSpeed * dt);
+    this.bounce(true, dt);
+  }
 
-    this.walkTime += dt;
-    this.body.position.y = Math.abs(Math.sin(this.walkTime * 10)) * 0.12;
+  // The partner: glide toward the last position received from the network
+  follow(state, dt) {
+    const p = this.root.position;
+    const dx = state.x - p.x;
+    const dz = state.z - p.z;
+    const gap = Math.hypot(dx, dz);
+
+    if (gap > 5) { // too far to glide (just reconnected): jump
+      p.x = state.x;
+      p.z = state.z;
+    } else {
+      const k = Math.min(1, 10 * dt);
+      p.x += dx * k;
+      p.z += dz * k;
+    }
+
+    const diff = state.r - this.root.rotation.y;
+    this.root.rotation.y += Math.atan2(Math.sin(diff), Math.cos(diff)) * Math.min(1, 10 * dt);
+    this.bounce(gap > 0.04, dt);
   }
 }

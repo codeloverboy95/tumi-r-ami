@@ -7,6 +7,15 @@ export const SETTINGS = {
   turnSpeed: 12,
   cameraDistance: 7,
   dragSensitivity: 0.005,
-  passwordOn: false,       // true = ask for password first
-  password: '246810',
+  bondNearDistance: 4,     // bond grows slowly while closer than this
+  bondPerSecond: 0.15,     // passive growth per second
+  showRanges: true,        // soft rings on the ground showing interaction ranges
+  debug: true,             // keys: B = bond +20, R = reset bond (set false before publishing)
+
+  // Multiplayer
+  roomPrefix: 'tumirami-duo-', // keeps room ids unique to this game on the free PeerJS server
+  minRoomLength: 6,            // shortest allowed room code
+  netSendRate: 15,             // position updates per second
+  iceServers: [],              // extra TURN servers if some networks cannot connect, e.g.
+                               // { urls: 'turn:example.com:3478', username: 'user', credential: 'pass' }
 };
