@@ -12,9 +12,13 @@ export const SETTINGS = {
   showRanges: true,        // soft rings on the ground showing interaction ranges
   debug: true,             // keys: B = bond +20, R = reset bond (set false before publishing)
 
+  // Entry
+  passwordOn: false,       // true = the start screen asks for the password
+  password: '641042',      // your 6 digit password
+
   // Multiplayer
+  roomCode: 'ourplace',        // both players join this room (letters and numbers only)
   roomPrefix: 'tumirami-duo-', // keeps room ids unique to this game on the free PeerJS server
-  minRoomLength: 6,            // shortest allowed room code
   netSendRate: 15,             // position updates per second
   iceServers: [],              // extra TURN servers if some networks cannot connect, e.g.
                                // { urls: 'turn:example.com:3478', username: 'user', credential: 'pass' }

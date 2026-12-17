@@ -1,4 +1,5 @@
 const REQUEST_TIMEOUT = 10;
+const LAG_SLACK = 0.6; // the partner position arrives a little late
 
 // States: idle -> asking | asked -> align -> play -> idle
 // The player who asks is the "asker". The other player decides, then sends the
@@ -17,6 +18,9 @@ export class InteractionManager {
     this.state = 'idle';
     this.action = null;
     this.time = 0;
+    this.end = 0;
+    this.speed = 1;
+    this.hold = false;
     this.me.setPose(null);
     this.partner.setPose(null);
     this.ui.showPopup(false);
@@ -31,7 +35,10 @@ export class InteractionManager {
 
   distance() {
     if (!this.net.connected) return Infinity;
-    return this.me.root.position.distanceTo(this.partner.root.position);
+    // Use the position the partner last reported, not the smoothed picture on screen
+    const there = this.partner.reported;
+    const to = there && there.fresh ? there : this.partner.root.position;
+    return Math.hypot(this.me.root.position.x - to.x, this.me.root.position.z - to.z);
   }
 
   // I ask the partner
@@ -41,7 +48,6 @@ export class InteractionManager {
     this.state = 'asking';
     this.time = 0;
     this.net.send({ t: 'ask', id: action.id });
-    this.ui.setStatus(`Asking: ${action.icon} ${action.label}…`);
   }
 
   // The partner asks me
@@ -49,13 +55,13 @@ export class InteractionManager {
     // Both asked at the same moment: the host's request wins
     if (this.state === 'asking' && !this.net.isHost) this.reset('');
     if (this.state !== 'idle') return this.net.send({ t: 'no', busy: true });
-    if (this.distance() > action.range) return this.net.send({ t: 'no', far: true });
+    if (this.distance() > action.range + LAG_SLACK) return this.net.send({ t: 'no', far: true });
 
     this.action = action;
     if (this.permission.auto) return this.accept();
     this.state = 'asked';
     this.time = 0;
-    this.ui.showPopup(true, `Partner wants: ${action.icon} ${action.label}`);
+    this.ui.showPopup(true, action.ask);
   }
 
   answer(accepted) {
@@ -64,7 +70,7 @@ export class InteractionManager {
       this.accept();
     } else {
       this.net.send({ t: 'no' });
-      this.reset('Declined');
+      this.reset('Maybe later 🌸');
     }
   }
 
@@ -101,13 +107,13 @@ export class InteractionManager {
     this.state = 'align';
     this.time = 0;
     this.ui.showPopup(false);
-    this.ui.setStatus(`${this.action.icon} ${this.action.label} · move to stop`);
+    this.ui.setStatus('');
   }
 
   // Messages from the partner
   refused(message) {
     if (this.state !== 'asking') return;
-    this.reset(message.far ? 'Too far' : message.busy ? 'Partner is busy' : 'Declined');
+    this.reset(message.far ? 'Too far' : message.busy ? 'Partner is busy' : 'Maybe later 🌸');
   }
 
   go(message) {
@@ -117,12 +123,36 @@ export class InteractionManager {
   }
 
   stopped() {
-    if (this.state !== 'idle') this.reset(this.busy ? 'Partner stopped' : '');
+    if (this.busy) this.complete('Partner ended the moment');
+    else if (this.state !== 'idle') this.reset('');
   }
 
-  // I moved while a gesture was playing
-  cancel() {
-    if (this.busy) this.abort('Stopped');
+  // Close button: cancels a request or ends the moment for both players
+  close() {
+    if (this.state === 'idle') return;
+    this.net.send({ t: 'stop' });
+    if (this.busy) this.complete('');
+    else this.reset('');
+  }
+
+  // Leaving early still counts if one full round was played
+  complete(message) {
+    if (this.state === 'play' && this.time >= this.action.duration) this.bond.add(this.action.bond);
+    this.reset(message);
+  }
+
+  // Speed and hold are shared: either player can change them
+  setControls(speed, hold) {
+    if (!this.busy) return;
+    this.speed = speed;
+    this.hold = hold;
+    this.net.send({ t: 'ctl', speed, hold });
+  }
+
+  control({ speed, hold }) {
+    if (!this.busy) return;
+    this.speed = speed;
+    this.hold = hold;
   }
 
   // Finished normally: the bond grows (level-up message comes from the bond HUD)
@@ -133,10 +163,10 @@ export class InteractionManager {
 
   update(dt) {
     if (this.state === 'idle') return;
-    this.time += dt;
+    this.time += this.state === 'play' ? dt * this.speed : dt;
 
     if (this.state === 'asking' || this.state === 'asked') {
-      if (this.distance() > this.action.range) this.abort('Too far, request cancelled');
+      if (this.distance() > this.action.range + LAG_SLACK) this.abort('Too far, request cancelled');
       else if (this.time > REQUEST_TIMEOUT) this.abort('No answer');
       return;
     }
@@ -149,11 +179,14 @@ export class InteractionManager {
         p.z += (target.z - p.z) * k;
         player.root.rotation.y = target.r;
       }
-      if (this.time > 0.5) { this.state = 'play'; this.time = 0; }
+      if (this.time > 0.5) { this.state = 'play'; this.time = 0; this.end = this.action.duration; }
       return;
     }
 
     for (const { player, side } of this.roles) player.setPose(this.action.pose, side, this.time);
-    if (this.time > this.action.duration) this.finish();
+    if (this.time >= this.end) {
+      if (this.hold) this.end += this.action.duration;
+      else this.finish();
+    }
   }
 }

@@ -13,6 +13,7 @@ import { createBondHud } from './ui/bondHud.js';
 import { createRangeRings } from './ui/rangeRings.js';
 import { createJoystick } from './ui/joystick.js';
 import { requireLogin } from './ui/login.js';
+import { createMomentBar } from './ui/momentBar.js';
 import { CameraFollow } from './core/cameraFollow.js';
 import { enableDebugKeys } from './core/debug.js';
 
@@ -38,6 +39,7 @@ const hud = createBondHud(bond, menu.setStatus);
 createJoystick();
 const interaction = new InteractionManager(me, partner, menu, bond, hud, net);
 menu.connect(interaction);
+const moment = createMomentBar(interaction);
 const session = createSession({ net, me, partner, bond, interaction, ui: menu, character });
 const rings = SETTINGS.showRanges ? createRangeRings(scene, me.root, partner.root) : null;
 if (SETTINGS.debug) enableDebugKeys(bond);
@@ -50,16 +52,10 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-const frameTime = 1000 / SETTINGS.maxFps;
-let last = 0;
-renderer.setAnimationLoop((now) => {
-  const elapsed = now - last;
-  if (elapsed < frameTime - 1) return; // frame cap saves battery
-  last = now;
-  const dt = Math.min(elapsed / 1000, 0.05);
-
+// Everything that moves the game forward (drawing is separate)
+function step(dt) {
   const direction = getMoveDirection(follow.yaw);
-  if (direction.lengthSq() > 0) interaction.cancel();
+  if (interaction.busy) direction.set(0, 0, 0); // no walking during a moment
   me.update(direction, dt);
   interaction.update(dt);
   session.update(dt);
@@ -69,7 +65,26 @@ renderer.setAnimationLoop((now) => {
   rings?.update(dt, distance);
   menu.refresh();
   hud.refresh();
+  moment.refresh();
 
   follow.update(dt);
+}
+
+const frameTime = 1000 / SETTINGS.maxFps;
+let last = 0;
+renderer.setAnimationLoop((now) => {
+  const elapsed = now - last;
+  if (elapsed < frameTime - 1) return; // frame cap saves battery
+  last = now;
+  step(Math.min(elapsed / 1000, 0.05));
   renderer.render(scene, follow.camera);
 });
+
+// A hidden tab stops drawing frames. Keep the game logic and the partner in sync anyway.
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const dt = Math.min((now - lastTick) / 1000, 1);
+  lastTick = now;
+  if (document.hidden) step(dt);
+}, 250);

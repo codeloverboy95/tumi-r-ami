@@ -18,8 +18,8 @@ export function createActionMenu() {
   const fab = element('button', document.body, '🙌', 'icon fab');
   const popup = element('div', document.body, '', 'card popup');
   const question = element('p', popup);
-  const yes = element('button', popup, 'Accept');
-  const no = element('button', popup, 'Decline');
+  const yes = element('button', popup, 'Yes 💗');
+  const no = element('button', popup, 'Not now');
   toastBox.hidden = sheet.hidden = popup.hidden = true;
 
   let manager;

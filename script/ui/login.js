@@ -2,9 +2,7 @@ import { CHARACTERS, characterById } from '../../data/characters.js';
 import { SETTINGS } from '../../data/settings.js';
 import { load, save } from '../core/storage.js';
 
-const clean = (text) => String(text).toLowerCase().replace(/[^a-z0-9]/g, '');
-
-// Start screen: pick who you are and type the room code you share with your partner.
+// Start screen: pick who you are (and type the password if it is on).
 // Resolves with { character, room } when the player taps Enter.
 export function requireLogin() {
   const screen = document.createElement('div');
@@ -13,7 +11,7 @@ export function requireLogin() {
     <form>
       <h1>Duo Space</h1>
       <div class="pick"></div>
-      <input class="code" type="text" placeholder="Room code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24">
+      ${SETTINGS.passwordOn ? '<input class="code" type="password" inputmode="numeric" maxlength="6" placeholder="Password" autocomplete="off">' : ''}
       <button class="go">Enter</button>
       <p></p>
     </form>`;
@@ -37,21 +35,17 @@ export function requireLogin() {
   const mark = () => options.forEach((o) => o.button.classList.toggle('on', o.id === chosen));
   mark();
 
-  // A link like ...?room=mycode fills the code in
-  input.value = clean(new URLSearchParams(location.search).get('room') || load('room', ''));
-
   return new Promise((resolve) => {
     form.onsubmit = (event) => {
       event.preventDefault();
-      const room = clean(input.value);
-      if (room.length < SETTINGS.minRoomLength) {
-        message.textContent = `Room code needs at least ${SETTINGS.minRoomLength} letters or numbers`;
+      if (SETTINGS.passwordOn && input.value !== SETTINGS.password) {
+        message.textContent = 'Wrong password, try again';
+        input.value = '';
         return;
       }
       save('character', chosen);
-      save('room', room);
       screen.remove();
-      resolve({ character: characterById(chosen), room });
+      resolve({ character: characterById(chosen), room: SETTINGS.roomCode });
     };
   });
 }

@@ -1,5 +1,6 @@
 import { BOND_LEVELS } from '../../data/bond.js';
 import { SETTINGS } from '../../data/settings.js';
+import { INTERACT_RANGE } from '../../data/interactions.js';
 import { load, save as store } from '../core/storage.js';
 
 const MAX = BOND_LEVELS[BOND_LEVELS.length - 1].need;
@@ -44,7 +45,7 @@ export class Bond {
 
   // Slow growth while the two are close together
   update(dt, distance) {
-    if (distance > SETTINGS.bondNearDistance) return;
+    if (distance > INTERACT_RANGE) return;
     this.points = Math.min(MAX, this.points + SETTINGS.bondPerSecond * dt);
     this.unsaved += dt;
     if (this.unsaved > 5) this.save();

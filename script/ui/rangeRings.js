@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { INTERACTIONS } from '../../data/interactions.js';
+import { INTERACT_RANGE } from '../../data/interactions.js';
 
 // Colors (soft and warm, no red)
 const FAR = new THREE.Color('#d8c9ff');   // lavender: partner is outside the ring
@@ -48,13 +48,12 @@ function makeHeartTexture() {
   return texture;
 }
 
-// Shows ONE ring at a time around `me`:
-//  - partner beyond the biggest range: that big ring, with ripples spreading outward
-//  - partner inside a bigger ring: the next smaller ring to step into, with ripples
-//  - partner inside that ring: the ring turns blush pink, and hearts float up when closest
+// One ring around `me`:
+//  - partner outside it: ring with ripples
+//  - partner inside it: no ring, hearts float up and the bond grows
 export function createRangeRings(scene, me, partner) {
   const ringTexture = makeRingTexture();
-  const ranges = [...new Set(INTERACTIONS.map((action) => action.range))].sort((a, b) => a - b);
+  const ranges = [INTERACT_RANGE];
   const group = new THREE.Group();
   me.add(group);
 
@@ -141,12 +140,7 @@ export function createRangeRings(scene, me, partner) {
     update(dt, distance) {
       time += dt;
 
-      // The ring to show: the biggest one the partner is still outside of,
-      // or the smallest one when the partner is already inside everything.
-      let shown = 0;
-      for (let i = rings.length - 1; i >= 0; i--) {
-        if (rings[i].range < distance) { shown = i; break; }
-      }
+      const shown = distance > ranges[0] ? 0 : -1;
 
       rings.forEach((ring, i) => {
         ring.fade += ((i === shown ? 1 : 0) - ring.fade) * Math.min(1, 5 * dt);

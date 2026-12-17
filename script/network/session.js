@@ -13,6 +13,8 @@ export function createSession({ net, me, partner, bond, interaction, ui, charact
   const target = { x: 0, z: 0, r: 0, fresh: false }; // where the partner says they are
   const sent = { x: Infinity, z: 0, r: 0 };           // what I last told the partner
 
+  partner.reported = target; // lets the interaction read the real distance
+
   net.onStatus = (text) => ui.setSticky(text);
 
   net.onConnect = (isHost) => {
@@ -73,6 +75,7 @@ export function createSession({ net, me, partner, bond, interaction, ui, charact
       }
       case 'no': interaction.refused(msg); break;
       case 'go': interaction.go(msg); break;
+      case 'ctl': interaction.control(msg); break;
       case 'stop': interaction.stopped(); break;
       default: break;
     }
